@@ -1,0 +1,12 @@
+A cache keeps a copy of data that takes time to fetch. On the first request the client asks the server for the data and stores the reply. Later requests can use the local copy until it expires.
+A pipe connects the output of one command to the input of another. Both commands can run at the same time. If the reader falls behind and the pipe fills up, the writer waits for space.
+A text editor can save a document by writing a temporary file in the same directory. Once the write succeeds, the editor renames the new file over the old one. Readers opening the path will see a complete version.
+A debugger lets you stop a program at a chosen line. Set a breakpoint just before the value changes. When the program stops, inspect the value and step through the next few lines to find the cause.
+A queue holds work until a worker is ready. If jobs arrive faster than workers can finish them, the queue grows. Track the age of the oldest job to see how long work has been waiting.
+A build system records which files each step reads. When a file changes, the system can use those records to find the steps that need to run again. A missing dependency can leave an old result in place.
+A log records events in the order they arrive. Events from several requests can appear between two entries for the same request. Give each request a unique identifier so you can follow it through the log.
+A clock that shows the time of day can jump when the system corrects it. To measure a short interval, read a monotonic clock before and after the operation. Subtract the first reading from the second.
+A database index can help locate a row without scanning the entire table. Each new row also needs an entry in the index. This extra work can slow down writes even when it makes reads faster.
+A stream can deliver part of a message in one read and the rest in another. Keep the incomplete bytes in a buffer. Once a full message arrives, process it and leave any remaining bytes for the next message.
+A test that fails only in a group may depend on shared state. Run it immediately after each of the other tests in turn. Once you find a pair that fails, check what the first test leaves behind.
+A terminal keeps a grid of cells. When a window becomes narrower, a line of text may wrap onto the next row. An editor that draws its own cursor must update the cursor position to match the new layout.
