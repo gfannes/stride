@@ -1,7 +1,13 @@
 # Stride
 
 Stride is a terminal typing trainer for practicing rhythm and reading ahead.
-From the Stride repository, run `./run.sh` with Zig and ncurses installed on Linux.
+
+Run `zig build run` from the repository with Zig 0.17.0 on Linux. The build
+links directly to `/lib64/libncursesw.so.6` and `/lib64/libtinfo.so.6`.
+
+- `rake install` builds and installs Stride into `$gubg/bin` when that directory
+  exists. Otherwise it builds locally into `zig-out/bin`.
+- `rake test` runs the Zig tests.
 
 Before typing, press Tab to cycle through Preview (highlights the next word),
 Recall (hides the rest of each word after its first letter), and Copy (technical prose).
