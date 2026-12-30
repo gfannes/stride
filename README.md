@@ -14,8 +14,41 @@ Recall (hides the rest of each word after its first letter), and Copy (technical
 Retry mistakes in place without Backspace. After a round, press R to repeat or
 Enter for a new exercise. Press Ctrl-C to quit.
 
-Stride appends each completed round to `~/.stride.jsonl`, including speed,
-accuracy, and keystroke timings for analyzing pauses and error recovery.
+The interface centers itself in the terminal and uses up to 152 columns and
+28 rows. The minimum size is 76 by 14. Resizing keeps your current round.
+
+## Practice lists
+
+Run `stride --help` for options or `stride --version` for the package version.
+When you start practicing, Stride creates missing defaults in
+`~/.config/stride/` and leaves existing files alone.
+
+- `words-default.txt` contains whitespace-separated words. Add more files
+  named `words-NAME.txt`. Each occurrence gets an equal chance of selection,
+  so repeating a word increases its frequency in 40-word rounds.
+- `sentences-default.txt` contains one Copy passage per nonblank line.
+  Add more files named `sentences-NAME.txt`. A line may contain several sentences.
+
+Stride combines all lists by default. To practice only the words in
+`words-basic.txt` and `words-travel.txt`, run
+`stride --words basic --words travel`. Names must match exactly.
+The filter leaves Copy passages unchanged.
+
+Use printable ASCII, with up to 64 characters per word and 512 per passage.
+Stride reports skipped entries by file and line. If either pool is empty,
+fix the files before starting a round.
+
+## Results
+
+Stride appends completed rounds to `~/.config/stride/results/stride.jsonl`
+using version 2 JSONL. It leaves `~/.stride.jsonl` untouched.
+
+Each boxplot shows clean gaps in the last round. The box spans the middle
+half of the samples, the central mark shows the median, and whiskers extend
+to the minimum and maximum. The axis stays at 50 to 250 ms. A `<` or `>`
+marks values outside that range. The numbers include the actual extremes
+and the count of pauses lasting at least 300 ms. At 22 rows or more, the
+table also shows means and where the longest pauses occurred.
 
 ## Improving your rhythm
 
