@@ -43,12 +43,17 @@ fix the files before starting a round.
 Stride appends completed rounds to `~/.config/stride/results/stride.jsonl`
 using version 2 JSONL. It leaves `~/.stride.jsonl` untouched.
 
-Each boxplot shows clean gaps in the last round. The box spans the middle
-half of the samples, the central mark shows the median, and whiskers extend
-to the minimum and maximum. The axis stays at 50 to 250 ms. A `<` or `>`
-marks values outside that range. The numbers include the actual extremes
-and the count of pauses lasting at least 300 ms. At 22 rows or more, the
-table also shows means and where the longest pauses occurred.
+The results table pairs each current distribution (Now) with all earlier
+clean gaps from the same mode (Old), across word lists. Stride reconstructs
+those gaps from the saved millisecond offsets and excludes retries. N counts
+gaps, and >=300 counts pauses of at least 300 ms.
+
+The box spans the middle half of the samples. A vertical bar marks the median
+and `*` marks the mean, taking precedence when the two overlap. Whiskers
+extend to the extremes. The scale runs from 50 to 200 ms, with `<` and `>`
+for overflow. At 110 columns or 21 rows, the table also shows the five
+summary values in milliseconds. With both dimensions available it shows
+where the longest current gap occurred.
 
 ## Improving your rhythm
 

@@ -83,16 +83,83 @@ fn quartile(sorted: []const i64, q: usize) i64 {
     const pos = (sorted.len - 1) * q;
     const lo = sorted[pos / 4];
     const hi = sorted[(pos + 3) / 4];
-    return lo + @divTrunc((hi - lo) * @as(i64, @intCast(pos % 4)), 4);
+    return lo + @as(i64, @intCast(@divTrunc(@as(i128, hi - lo) * @as(i128, @intCast(pos % 4)), 4)));
 }
 
-fn boxplot(values: [5]i64, bar: []u8) void {
+const Summary = struct {
+    count: usize = 0,
+    pauses: usize = 0,
+    mean: i64 = 0,
+    values: [5]i64 = @splat(0),
+
+    fn from(samples: []i64) Summary {
+        var result = Summary{ .count = samples.len };
+        if (samples.len == 0) return result;
+        std.mem.sort(i64, samples, {}, std.sort.asc(i64));
+        var sum: i128 = 0;
+        for (samples) |gap| {
+            sum += gap;
+            if (gap >= 300000000) result.pauses += 1;
+        }
+        result.mean = @intCast(@divTrunc(sum, samples.len));
+        for (&result.values, 0..) |*v, q| v.* = quartile(samples, q);
+        return result;
+    }
+};
+
+const History = [3]Summary;
+fn historyFrom(a: std.mem.Allocator, data: []const u8, mode: []const u8) !History {
+    const Record = struct {
+        mode: []const u8,
+        target: []const u8,
+        correct_offsets_ms: []const i64,
+        misses_by_position: []const usize,
+    };
+    var groups: [3]std.ArrayList(i64) = @splat(.empty);
+    defer for (&groups) |*group| group.deinit(a);
+    var lines = std.mem.tokenizeScalar(u8, data, '\n');
+    while (lines.next()) |line| {
+        const parsed = std.json.parseFromSlice(Record, a, line, .{ .ignore_unknown_fields = true }) catch continue;
+        defer parsed.deinit();
+        const rec = parsed.value;
+        const offsets = rec.correct_offsets_ms;
+        if (!std.mem.eql(u8, mode, rec.mode) or rec.target.len != offsets.len or rec.misses_by_position.len != offsets.len) continue;
+        for (offsets, 0..) |t, i| {
+            if (i == 0 or rec.misses_by_position[i] != 0 or offsets[i - 1] < 0 or t < offsets[i - 1]) continue;
+            const gap = std.math.mul(i64, t - offsets[i - 1], 1000000) catch continue;
+            try groups[category(rec.target[i - 1], rec.target[i])].append(a, gap);
+        }
+    }
+    var result: History = undefined;
+    for (&result, groups) |*summary, group| summary.* = Summary.from(group.items);
+    return result;
+}
+
+fn readHistory(io: std.Io, home: []const u8, mode: []const u8) !History {
+    const a = std.heap.page_allocator;
+    const path = try std.fs.path.join(a, &.{ home, ".config/stride/results/stride.jsonl" });
+    defer a.free(path);
+    const data = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| switch (err) {
+        error.FileNotFound => return @splat(.{}),
+        else => return err,
+    };
+    defer a.free(data);
+    return historyFrom(a, data, mode);
+}
+
+fn category(prev: u8, ch: u8) usize {
+    return if (ch == ' ') 1 else if (prev == ' ') 2 else 0;
+}
+
+fn column(value: i64, len: usize) usize {
+    const ns: usize = @intCast(std.math.clamp(value, 50000000, 200000000) - 50000000);
+    return 1 + (ns * (len - 3) + 75000000) / 150000000;
+}
+
+fn boxplot(values: [5]i64, mean: i64, bar: []u8) void {
     @memset(bar, ' ');
     var x: [5]usize = undefined;
-    for (values, 0..) |v, i| {
-        const ns: usize = @intCast(std.math.clamp(v, 50000000, 250000000) - 50000000);
-        x[i] = 1 + (ns * (bar.len - 3) + 100000000) / 200000000;
-    }
+    for (values, 0..) |v, i| x[i] = column(v, bar.len);
     @memset(bar[x[0] .. x[4] + 1], '-');
     @memset(bar[x[1] .. x[3] + 1], '=');
     bar[x[0]] = '|';
@@ -100,39 +167,66 @@ fn boxplot(values: [5]i64, bar: []u8) void {
     bar[x[1]] = '[';
     bar[x[3]] = ']';
     bar[x[2]] = '|';
+    bar[column(mean, bar.len)] = '*';
     if (values[0] < 50000000) bar[0] = '<';
-    if (values[4] > 250000000) bar[bar.len - 1] = '>';
+    if (values[4] > 200000000) bar[bar.len - 1] = '>';
+}
+
+fn millis(ns: i64) usize {
+    return @intCast(@divTrunc(ns, 1000000) + @as(i64, @intFromBool(@mod(ns, 1000000) >= 500000)));
 }
 
 fn drawPlots(r: *const Round) void {
-    const expanded = height >= 22;
-    const top: c_int = if (expanded) 10 else 4;
-    const stride: c_int = if (expanded) 3 else 2;
-    const left = 17;
-    print(top, 3, "Clean gaps", .{});
-    print(top, left, "50 ms", .{});
-    print(top, (width + left) / 2 - 4, "150 ms", .{});
-    print(top, width - 9, "250 ms", .{});
-    for (categories, r.stats, 0..) |name, stat, i| {
-        const y = top + 1 + stride * @as(c_int, @intCast(i));
-        print(y, 3, "{s}", .{name});
-        if (stat.count == 0) {
-            print(y, left, "No samples", .{});
-            continue;
+    const wide = width >= 110;
+    const tall = height >= 21;
+    const top: c_int = if (tall) 5 else 4;
+    const left: usize = if (wide) 80 else 40;
+    const len = width - left - 2;
+    print(top, 2, "Gap          Set      N *Mean  >=300", .{});
+    if (wide) print(top, 40, "   Min     Q1 Median     Q3    Max", .{});
+    print(top, left + 1, "50", .{});
+    print(top, left + len / 2 - 1, "125", .{});
+    print(top, left + len - 7, "200 ms", .{});
+    for (categories, 0..) |name, i| {
+        const y = top + 1 + @as(c_int, @intCast(i)) * @as(c_int, if (tall) 4 else 2);
+        print(y, 2, "{s}", .{name});
+        for ([_]Summary{ r.current[i], r.history[i] }, 0..) |s, j| {
+            const row = y + @as(c_int, @intCast(j));
+            print(row, 15, "{s}", .{if (j == 0) "Now" else "Old"});
+            if (s.count == 0) {
+                print(row, 20, "{s}", .{if (j == 0) "No samples" else if (r.history_failed) "Read failed" else "No history"});
+                continue;
+            }
+            print(row, 18, "{d:>7} {d:>5} {d:>6}", .{ s.count, millis(s.mean), s.pauses });
+            if (wide) {
+                for (s.values, 0..) |v, k| print(row, 40 + k * 7, "{d:>6}", .{millis(v)});
+            } else if (tall) {
+                print(y + 2 + @as(c_int, @intCast(j)), 4, "{s}  Min {d:>5}  Q1 {d:>5}  Med {d:>5}  Q3 {d:>5}  Max {d:>5}", .{ if (j == 0) "Now" else "Old", millis(s.values[0]), millis(s.values[1]), millis(s.values[2]), millis(s.values[3]), millis(s.values[4]) });
+            }
+            var buf: [152]u8 = undefined;
+            const bar = buf[0..len];
+            boxplot(s.values, s.mean, bar);
+            print(row, left, "{s}", .{bar});
         }
-        var sorted: [capacity]i64 = undefined;
-        const samples = sorted[0..stat.count];
-        @memcpy(samples, r.gaps[i][0..stat.count]);
-        std.mem.sort(i64, samples, {}, std.sort.asc(i64));
-        var values: [5]i64 = undefined;
-        for (&values, 0..) |*v, q| v.* = quartile(samples, q);
-        var buf: [152]u8 = undefined;
-        const bar = buf[0 .. width - left - 3];
-        boxplot(values, bar);
-        print(y, left, "{s}", .{bar});
-        for (&values) |*v| v.* = @divTrunc(v.* + 500000, 1000000);
-        print(y + 1, 3, "n={d} min {d} Q1 {d} med {d} Q3 {d} max {d} ms  >=300ms {d}", .{ stat.count, values[0], values[1], values[2], values[3], values[4], stat.pauses });
+        if (wide and tall and r.current[i].count > 0) {
+            const p = r.stats[i].index;
+            print(y + 2, 15, "Longest gap  {s:>6}|{s}", .{ r.buf[p -| 6..p], r.buf[p..@min(r.len, p + 6)] });
+        }
     }
+}
+
+test "history pools same-mode clean gaps only" {
+    const data =
+        \\{"mode":"Preview","target":"ab c","correct_offsets_ms":[0,100,400,480],"misses_by_position":[0,0,1,0]}
+        \\{"mode":"Copy","target":"ab","correct_offsets_ms":[0,300],"misses_by_position":[0,0]}
+        \\incomplete
+        \\{"mode":"Preview","target":"ab","correct_offsets_ms":[0,200],"misses_by_position":[0,0]}
+    ;
+    const h = try historyFrom(std.testing.allocator, data, "Preview");
+    try std.testing.expectEqual(2, h[0].count);
+    try std.testing.expectEqual(150000000, h[0].mean);
+    try std.testing.expectEqual(0, h[1].count);
+    try std.testing.expectEqual(80000000, h[2].mean);
 }
 
 test "boxplot interpolates quartiles and flags both extremes" {
@@ -140,8 +234,8 @@ test "boxplot interpolates quartiles and flags both extremes" {
     try std.testing.expectEqual(77500000, quartile(&gaps, 1));
     try std.testing.expectEqual(150000000, quartile(&gaps, 2));
     var bar: [23]u8 = undefined;
-    boxplot(.{ gaps[0], gaps[1], 150000000, gaps[2], gaps[3] }, &bar);
-    try std.testing.expect(bar[0] == '<' and bar[11] == '|' and bar[22] == '>');
+    boxplot(.{ gaps[0], gaps[1], 125000000, gaps[2], gaps[3] }, 80000000, &bar);
+    try std.testing.expect(bar[0] == '<' and bar[5] == '*' and bar[11] == '|' and bar[22] == '>');
     try std.testing.expectEqual(10000000, quartile(gaps[0..1], 3));
 }
 
@@ -173,6 +267,9 @@ const Round = struct {
     start: ?i64 = null,
     last: i64 = 0,
     missed: bool = false,
+    current: History = @splat(.{}),
+    history: History = @splat(.{}),
+    history_failed: bool = false,
     gaps: [3][capacity]i64 = undefined,
     stats: [3]Stat = @splat(.{}),
 
@@ -235,7 +332,7 @@ const Round = struct {
             return;
         }
         if (p > 0 and !r.missed) {
-            const group: usize = if (ch == ' ') 1 else if (r.buf[p - 1] == ' ') 2 else 0;
+            const group: usize = category(r.buf[p - 1], ch);
             r.gaps[group][r.stats[group].count] = t - r.last;
             r.stats[group].add(t - r.last, p);
         }
@@ -295,14 +392,6 @@ const Round = struct {
         if (r.pos == r.len) {
             print(3, 3, "{d:.1} wpm    {d:.1}% accuracy    {d} misses", .{ r.speed(), r.accuracy(), r.mistakes.items.len });
             drawPlots(r);
-            if (height >= 22) {
-                print(5, 3, "Clean gaps       Count    Mean    >=300ms   Longest", .{});
-                for (r.stats, categories, 0..) |a, name, i| {
-                    if (a.count == 0) continue;
-                    const p = a.index;
-                    print(@intCast(6 + i), 3, "{s:<16} {d:>5}  {d:>5}ms   {d:>5}    {d:>5}ms  {s}|{s}", .{ name, a.count, @divTrunc(a.total, @as(i64, @intCast(a.count)) * 1000000), a.pauses, @divTrunc(a.longest, 1000000), s[p -| 6..p], s[p..@min(p + 6, s.len)] });
-                }
-            }
             if (r.recovery.count > 0) {
                 const recovery = @divTrunc(r.recovery.total, @as(i64, @intCast(r.recovery.count)) * 1_000_000);
                 if (r.before_error.count > 0) {
@@ -409,9 +498,16 @@ pub fn main(init: std.process.Init) !void {
             if (k == 'r' or k == 'R') r = .{ .copy = r.copy, .buf = r.buf, .len = r.len };
         } else if (k >= 32 and k <= 126) {
             try r.key(@intCast(k), t);
-            if (r.pos == r.len) r.save(hide) catch {
-                r.save_failed = true;
-            };
+            if (r.pos == r.len) {
+                for (&r.current, r.stats, 0..) |*summary, stat, i| summary.* = Summary.from(r.gaps[i][0..stat.count]);
+                r.history = readHistory(init.io, home, r.mode(hide)) catch blk: {
+                    r.history_failed = true;
+                    break :blk @splat(.{});
+                };
+                r.save(hide) catch {
+                    r.save_failed = true;
+                };
+            }
         }
     }
 }
